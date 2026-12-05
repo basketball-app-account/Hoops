@@ -145,7 +145,16 @@ async function lvFlush(){let q=[];try{q=JSON.parse(localStorage.getItem('hoops.l
 const NWD={null:0,eins:1,zwei:2,drei:3,vier:4,fünf:5,sechs:6,sieben:7,acht:8,neun:9,zehn:10,elf:11,zwölf:12,dreizehn:13,vierzehn:14,fünfzehn:15,sechzehn:16,siebzehn:17,achtzehn:18,neunzehn:19,zwanzig:20},
  NWE={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20};
 const nv=w=>w==null?null:/^\d{1,3}$/.test(w)?+w:(NWD[w]??NWE[w]??null),vlang=()=>{try{return localStorage.getItem('hoops.vlang')||'auto'}catch{return'auto'}};
-function actOf(t){const miss=/daneben|verfehlt|fehl|vorbei|nicht getroffen|\bmiss(?:ed|es)?\b/.test(t);
+const nrm=x=>String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ß/g,'ss').replace(/ae/g,'a').replace(/oe/g,'o').replace(/ue/g,'u');
+const phn=x=>nrm(x).replace(/ph/g,'f').replace(/[vw]/g,'f').replace(/ck/g,'k').replace(/c/g,'k').replace(/tz|z/g,'s').replace(/dt|th/g,'t').replace(/ei|ey|ay/g,'ai').replace(/ie|y/g,'i').replace(/h/g,'').replace(/(.)\1+/g,'$1').replace(/[^a-z0-9]/g,'');
+function lev(a,b){const d=Array.from({length:a.length+1},(_,i)=>[i]);for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]}
+const sim=(a,b)=>{a=phn(a);b=phn(b);return a&&b?1-lev(a,b)/Math.max(a.length,b.length):0};
+const STOP=new Set('von vom fur fuer hat hatte einen eine ein einem macht machte gemacht reingemacht rein getroffen trifft traf erzielt erzielte verwandelt versenkt punkte punkt freiwurf freiwurfe dreier zweier rebound assist steal block turnover foul ballverlust ballgewinn offensiv defensiv offensiver defensiver daneben verfehlt vorbei vergeben nicht und der die das dem den mit bei ist war holt sich spieler nummer number scores score gets get makes make from by for a an the point points three two one pointer free throw missed misses miss of has have rebounds assists steals blocks fouls turnovers got'.split(' '));
+function nameMatch(ros,toks){const win=[];for(let i=0;i<toks.length;i++){win.push(toks[i]);if(i+1<toks.length)win.push(toks[i]+toks[i+1]);if(i+2<toks.length)win.push(toks[i]+toks[i+1]+toks[i+2])}
+ return ros.map(p=>{const parts=String(p.name).split(/\s+/).filter(x=>nrm(x).length>=2);if(!parts.length)return{p,c:0};let sum=0;
+  for(const part of parts){let best=0;for(const w of win){let x=sim(part,w);if(nrm(part).length<=3&&nrm(part)!==nrm(w))x=0;if(x>best)best=x}if(best>=.8)sum+=best}
+  return{p,c:sum/parts.length}}).filter(x=>x.c>0).sort((a,b)=>b.c-a.c)}
+function actOf(t){const miss=/daneben|verfehlt|fehl|vorbei|vergeben|verworfen|nicht getroffen|\bmiss(?:ed|es)?\b/.test(t);
  if(/freiwurf|free ?throw|\bone point\b|\bein punkt\b|\b1 (?:punkt|point)/.test(t))return miss?'ft0':'ft1';
  if(/dreier|drei punkte|dreipunkt|\b3er\b|three|\b3 ?(?:points?|punkte)|3-?point/.test(t))return miss?'p30':'p3';
  if(/zweier|zwei punkte|zweipunkt|\b2er\b|\btwo\b|\b2 ?(?:points?|punkte)|2-?point/.test(t))return miss?'p20':'p2';
@@ -155,24 +164,54 @@ function actOf(t){const miss=/daneben|verfehlt|fehl|vorbei|nicht getroffen|\bmis
 function parseCmd(raw,g){const t=raw.toLowerCase().replace(/[.,!?;:"„“]/g,' ').replace(/-/g,' ').replace(/\s+/g,' ').trim();
  if(/rückgängig|\bundo\b|take (?:that|it) back/.test(t))return{undo:1};
  const ros=g.roster.map(id=>S.players.find(x=>x.id===id)).filter(Boolean),byNum=n=>ros.filter(p=>String(p.num)===String(n));
- let pid=null,cand=[],num=null,type=null,rest=t,m;
+ let pid=null,cand=[],num=null,type=null,rest=t,m,unknown=null;
  if(m=t.match(/^(\S+) (?:punkte?|points?) (?:für|for) (?:(nummer|number|nr) )?(\S+)$/)){const a=nv(m[1]),b=nv(m[3]),P={1:'ft1',2:'p2',3:'p3'};
   if(m[2]&&a>=1&&a<=3&&byNum(b).length){type=P[a];num=b}else if(b>=1&&b<=3&&byNum(a).length){type=P[b];num=a}else if(a>=1&&a<=3&&byNum(b).length){type=P[a];num=b}
   if(type){const h=byNum(num);return h.length===1?{pid:h[0].id,num,type}:{type,cand:h.map(p=>p.id),num}}}
  if(/anderer spieler|unbekannt|other player|unknown player/.test(t))pid='other';
  else if(m=t.match(/(?:^|\s)(?:nummer|number|nr|no|spieler|player|trikot) (\S+)/)){num=nv(m[1]);rest=t.replace(m[0],' ');
   if(num!=null){const h=byNum(num);if(h.length===1)pid=h[0].id;else if(h.length>1)cand=h.map(p=>p.id);else return{err:'Einen Spieler mit der Nummer '+num+' gibt es in diesem Spiel nicht.'}}}
- else{const hit=ros.filter(p=>String(p.name).toLowerCase().split(' ').some(w=>w.length>2&&new RegExp('(?:^| )'+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?: |$)').test(t)));
-  if(hit.length===1){pid=hit[0].id;num=hit[0].num}else if(hit.length>1)cand=hit.map(p=>p.id);
-  else if(m=t.match(/^(\S+) (.*)$/)){const n=nv(m[1]);if(n!=null&&byNum(n).length){num=n;rest=m[2];if(byNum(n).length===1)pid=byNum(n)[0].id;else cand=byNum(n).map(p=>p.id)}}}
+ else{const toks=t.split(' ').filter(w=>w&&!STOP.has(nrm(w))&&nv(w)==null&&!/^\d+$/.test(w)),res=nameMatch(ros,toks);
+  if(res.length&&res[0].c>=.5){const near=res.filter(x=>x.c>=res[0].c-.2);if(near.length===1){pid=near[0].p.id;num=near[0].p.num}else cand=near.map(x=>x.p.id)}
+  else if(res.length)cand=res.map(x=>x.p.id);
+  else{const k=t.match(/(?:^| )(?:von|vom|für|fuer|by|for) (.+)$/);if(k){const u=k[1].split(' ').filter(w=>w&&!STOP.has(nrm(w))&&nv(w)==null);if(u.length)unknown=u.join(' ')}
+   if(!unknown&&(m=t.match(/^(\S+) (.*)$/))){const n=nv(m[1]);if(n!=null&&byNum(n).length){num=n;rest=m[2];if(byNum(n).length===1)pid=byNum(n)[0].id;else cand=byNum(n).map(p=>p.id)}}}}
  type=actOf(rest);
- if(!pid&&!cand.length&&!type)return null;return{pid,cand,num,type}}
-const VS={on:false,text:'',final:null,conf:0,err:null,r:null};
+ if(!pid&&!cand.length&&!type&&!unknown)return null;return{pid,cand,num,type,unknown}}
+const VS={on:false,text:'',state:'ready',toast:null};
 function addVoice(pid,type){const g=cur();g.events.push({id:uid(),pid,type,q:g.q,t:0,src:'voice'});saveG(g)}
+const pNm=id=>{const p=S.players.find(x=>x.id===id);return(p?'#'+p.num+' ':'')+pname(id)};
+function toast(t,k){VS.toast={t,k,ts:Date.now()};setTimeout(()=>{if(V.n==='game'&&!VS.on){V.keep=1;render()}},4200)}
 function handleVoice(tx,c){const g=cur(),r=parseCmd(tx,g);
- if(!r){V.vc={err:'Nicht verstanden: „'+tx+'“'};return}if(r.undo){V.vc={undo:1};return}if(r.err){V.vc={err:r.err};return}
- if(r.pid&&r.type){if(c>0&&c<.6){V.vc={pid:r.pid,type:r.type,conf:1};return}addVoice(r.pid,r.type);return}
- if(r.type){V.vc={need:'pid',type:r.type,cand:r.cand};return}V.vc={need:'type',pid:r.pid,cand:r.cand}}
+ if(!r){V.vc={err:'Nicht verstanden: „'+tx+'“'};return toast('Nicht verstanden','err')}
+ if(r.undo){V.vc={undo:1};return}
+ if(r.err){V.vc={err:r.err};return toast('Spieler nicht gefunden','err')}
+ if(r.pid&&r.type){if(c>0&&c<.6){V.vc={pid:r.pid,type:r.type,conf:1};return toast('Bitte bestätigen','warn')}addVoice(r.pid,r.type);return toast('✓ '+pNm(r.pid)+' · '+LBL[r.type]+' '+(SUB[r.type]||''),'ok')}
+ if(r.type){const amb=r.cand&&r.cand.length;V.vc={need:'pid',type:r.type,cand:r.cand,note:r.unknown?'„'+r.unknown+'“ gibt es in diesem Spiel nicht. Bitte Spieler wählen.':amb?'Mehrere Spieler passen. Bitte wählen.':''};return toast(amb?'Spieler nicht eindeutig':r.unknown?'Spieler nicht gefunden':'Spieler fehlt','warn')}
+ V.vc={need:'type',pid:r.pid,cand:r.cand};toast('Aktion fehlt','warn')}
+/* Jede Aufnahme ist eine eigene Sitzung s. Alte Instanzen werden abgebrochen und ihre Handler entfernt, damit verspätete Ereignisse neue Sitzungen nicht stören. */
+const VR={rec:null,cur:null,t:{start:4500,max:15000,gap:150}};
+function vrKill(){const o=VR.rec;VR.rec=null;if(o){o.onstart=o.onresult=o.onerror=o.onend=null;try{o.abort()}catch{}}}
+function vrDone(s){if(!s||s.done)return;s.done=true;clearTimeout(s.wd);clearTimeout(s.mx);if(VR.cur===s)VR.cur=null;vrKill();VS.on=false;VS.state='process';
+ const tx=(s.final||s.text||'').trim(),er=s.err;
+ if(s.cancel){}
+ else if(er==='not-allowed'||er==='service-not-allowed')V.vc={err:'Mikrofon oder Spracherkennung ist nicht erlaubt. Erlaube den Zugriff in den iPad-Einstellungen (Safari bzw. Diktierfunktion) und für diese Seite.'};
+ else if(er==='start-timeout'||er==='start-failed')V.vc={err:'Die Spracherkennung startet nicht. In der Home-Bildschirm-App funktioniert sie auf dem iPad meist nicht.'};
+ else if(er&&er!=='no-speech'&&er!=='aborted')V.vc={err:'Spracherkennung fehlgeschlagen ('+er+'). Sie braucht meist eine Internetverbindung.'};
+ else if(!tx){V.vc={err:'Nichts gehört. Bitte noch einmal sprechen.'};toast('Nichts gehört','err')}
+ else{try{handleVoice(tx,s.final?s.conf:0)}catch(e){V.vc={err:'Der Befehl konnte nicht verarbeitet werden.'}}}
+ VS.state='ready';V.keep=1;if(V.id&&cur())render()}
+function vrStart(){const R=window.SpeechRecognition||window.webkitSpeechRecognition;vrKill();const old=VR.cur;if(old){old.cancel=true;vrDone(old)}
+ const s={final:null,text:'',conf:0,err:null,started:false,done:false};VR.cur=s;VS.on=true;VS.state='start';VS.text='';V.keep=1;render();
+ s.wd=setTimeout(()=>{if(!s.started){s.err='start-timeout';vrDone(s)}},VR.t.start);s.mx=setTimeout(()=>{if(!s.done)try{VR.rec.stop()}catch{vrDone(s)}},VR.t.max);
+ setTimeout(()=>{if(VR.cur!==s||s.done)return;let r;try{r=new R()}catch{s.err='start-failed';return vrDone(s)}
+  VR.rec=r;const L=vlang();r.lang=L==='en'?'en-US':L==='de'?'de-DE':(navigator.language||'de-DE');r.interimResults=true;r.continuous=false;r.maxAlternatives=1;
+  r.onstart=()=>{if(VR.cur!==s)return;s.started=true;VS.state='listen';V.keep=1;render()};
+  r.onresult=e=>{if(VR.cur!==s)return;const x=e.results[e.results.length-1];s.text=x[0].transcript;VS.text=s.text;const el=$('#vtxt');if(el)el.textContent=s.text;if(x.isFinal){s.final=x[0].transcript;s.conf=x[0].confidence}};
+  r.onerror=e=>{if(VR.cur!==s)return;s.err=e.error;if(e.error!=='no-speech'&&e.error!=='aborted')vrDone(s)};
+  r.onend=()=>{if(VR.cur===s)vrDone(s)};
+  try{r.start()}catch{s.err='start-failed';vrDone(s)}},VR.t.gap)}
+function vrStop(){const s=VR.cur;if(!s)return;try{VR.rec.stop()}catch{vrDone(s)}}
 /* ---------- Teamdesign pro Mannschaft (Farbe, Logo, Foto) ---------- */
 let TK='';const tkey=k=>(k||'').trim().toLowerCase();
 const TH={all(){try{const a=JSON.parse(localStorage.getItem('hoops.themes')||'null');if(a)return a;const o=JSON.parse(localStorage.getItem('hoops.theme')||'null');return o?{'':o}:{}}catch{return{}}},
@@ -207,8 +246,8 @@ function vGame(){const g=cur();title(g.team+' – '+g.opp);const tab=V.tab||'b',
  const row=id=>{const on=oc.includes(id);return `<div class="gi"><div class="main"><b>${esc(pname(id))}</b> <small>${fmt(secOf(g,id))}</small><br><small>${stat(g,id).nsub}× eingewechselt</small></div><button class="btn s ${on?'d':'p'}" data-a="court" data-id="${id}">${on?'Auswechseln':'Einwechseln'}</button></div>`};
  const subBtn=`<div class="row" style="margin-bottom:10px"><button class="btn p sp" data-a="sub" style="min-height:58px">${ic('swap')} Auswechseln</button></div>`;
  const aT=['ft1','p2','p3','ft0','p20','p30','reb','oreb','dreb','ast','stl','blk','tov','pf'],pN=id=>{const p=S.players.find(x=>x.id===id);return(p?'#'+p.num+' ':'')+pname(id)};
- const vc=V.vc?`<div class="ov"><div class="card">${V.vc.err?`<b>Hinweis</b><p class="mut">${esc(V.vc.err)}</p><button class="btn p" data-a="dictopen" style="width:100%;margin-bottom:10px">Stattdessen diktieren</button>`:V.vc.undo?`<b>Letzte Aktion rückgängig machen?</b><br><br><button class="btn p" data-a="vcok" style="width:100%;min-height:58px">Rückgängig</button><br><br>`:V.vc.need==='pid'?`<b>Welcher Spieler? (${LBL[V.vc.type]} ${SUB[V.vc.type]||''})</b><div class="pgp">${((V.vc.cand&&V.vc.cand.length)?V.vc.cand:g.roster).map(id=>`<button class="sb" data-a="vcpid" data-id="${id}">${esc(pN(id))}</button>`).join('')}<button class="sb" data-a="vcpid" data-id="other">Anderer Spieler</button></div>`:V.vc.need==='type'?`<b>Welche Aktion für ${esc(pN(V.vc.pid))}?</b><div class="pgp">${aT.map(k=>`<button class="sb ${/1|2|3/.test(k)&&!/0/.test(k)?'h':/0/.test(k)?'x':''}" data-a="vctype" data-t="${k}">${LBL[k]}<em>${SUB[k]||''}</em></button>`).join('')}</div>`:`<b>Eintragen? (Erkennung unsicher)</b><p style="font-size:24px">${esc(pN(V.vc.pid))} – ${LBL[V.vc.type]} ${SUB[V.vc.type]||''}</p><button class="btn p" data-a="vcok" style="width:100%;min-height:58px">Bestätigen</button><br><br>`}<button class="btn" data-a="vcx" style="width:100%">${V.vc.err?'Schließen':'Abbrechen'}</button></div></div>`:'';
- const lv=[...g.events].reverse().find(e=>e.src==='voice'),vsheet=VS.on?`<div class="vsheet"><div class="wave">${[0,1,2,3,4,5,6,7,8].map(i=>`<i style="animation-delay:${i*.09}s"></i>`).join('')}</div><div id="vtxt" class="vtxt">${esc(VS.text)||'Ich höre zu …'}</div><button class="btn p" data-a="mic" style="width:100%">Fertig</button></div>`:'',
+ const vc=V.vc?`<div class="ov"><div class="card">${V.vc.err?`<b>Hinweis</b><p class="mut">${esc(V.vc.err)}</p><button class="btn p" data-a="dictopen" style="width:100%;margin-bottom:10px">Stattdessen diktieren</button>`:V.vc.undo?`<b>Letzte Aktion rückgängig machen?</b><br><br><button class="btn p" data-a="vcok" style="width:100%;min-height:58px">Rückgängig</button><br><br>`:V.vc.need==='pid'?`<b>Welcher Spieler? (${LBL[V.vc.type]} ${SUB[V.vc.type]||''})</b>${V.vc.note?`<p class="mut">${esc(V.vc.note)}</p>`:''}<div class="pgp">${((V.vc.cand&&V.vc.cand.length)?V.vc.cand:g.roster).map(id=>`<button class="sb" data-a="vcpid" data-id="${id}">${esc(pN(id))}</button>`).join('')}<button class="sb" data-a="vcpid" data-id="other">Anderer Spieler</button></div>`:V.vc.need==='type'?`<b>Welche Aktion für ${esc(pN(V.vc.pid))}?</b><div class="pgp">${aT.map(k=>`<button class="sb ${/1|2|3/.test(k)&&!/0/.test(k)?'h':/0/.test(k)?'x':''}" data-a="vctype" data-t="${k}">${LBL[k]}<em>${SUB[k]||''}</em></button>`).join('')}</div>`:`<b>Eintragen? (Erkennung unsicher)</b><p style="font-size:24px">${esc(pN(V.vc.pid))} – ${LBL[V.vc.type]} ${SUB[V.vc.type]||''}</p><button class="btn p" data-a="vcok" style="width:100%;min-height:58px">Bestätigen</button><br><br>`}<button class="btn" data-a="vcx" style="width:100%">${V.vc.err?'Schließen':'Abbrechen'}</button></div></div>`:'';
+ const lv=[...g.events].reverse().find(e=>e.src==='voice'),vsheet=VS.on?`<div class="vsheet"><div class="wave">${[0,1,2,3,4,5,6,7,8].map(i=>`<i style="animation-delay:${i*.09}s"></i>`).join('')}</div><div id="vtxt" class="vtxt">${esc(VS.text)||(VS.state==='start'?'Mikrofon startet …':VS.state==='process'?'Wird verarbeitet …':'Ich höre zu …')}</div><div class="row"><button class="btn p sp" data-a="mic">Fertig</button><button class="btn" data-a="micx">Abbrechen</button></div></div>`:'',
  fab=`<button class="fab ${VS.on?'rec':''}" data-a="mic" aria-label="Spracheingabe">${ic('mic')}</button>`;
  const vbar=`${lv?`<div class="card vlast"><small>Zuletzt per Sprache</small><div class="row"><b class="sp">${esc(pN(lv.pid))} · ${LBL[lv.type]} ${SUB[lv.type]||''}</b><button class="btn s" data-a="undov" data-id="${lv.id}">↶ Rückgängig</button></div></div>`:''}<div class="chips" style="margin-bottom:12px"><small style="align-self:center">Sprachbefehle:</small>${[['auto','Auto'],['de','Deutsch'],['en','English']].map(([k,t])=>`<button class="chip ${vlang()===k?'on':''}" data-a="vlang" data-l="${k}">${t}</button>`).join('')}</div>`;
  const dict=V.dict?`<div class="ov"><div class="card"><b>Befehl diktieren</b><p class="mut">Tippe auf das <b>Mikrofon-Symbol der iPad-Tastatur</b> und sprich zum Beispiel „Nummer 7 Dreier“ oder „Number 7 scores from three“. Dann auf <b>Eintragen</b> tippen.</p><input id="dtx" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="Nummer 7 Dreier" style="width:100%;font-size:22px"><br><br><div class="row"><button class="btn p sp" data-a="dok" style="min-height:54px">Eintragen</button><button class="btn" data-a="dx">Abbrechen</button></div></div></div>`:'';
@@ -226,7 +265,7 @@ function vGame(){const g=cur();title(g.team+' – '+g.opp);const tab=V.tab||'b',
  const sw=V.sw?`<div class="ov"><div class="card"><b>${V.sw.s==='out'?'Wer geht raus?':V.sw.s==='in'?'Wer kommt rein? (für '+esc(pname(V.sw.o))+')':'In welcher Spielminute?'}</b>${V.sw.s==='out'?`<div class="pgp">${oc.map(id=>`<button class="sb" data-a="swo" data-id="${id}">${esc(pname(id))}</button>`).join('')||'<span class="mut">Niemand auf dem Feld</span>'}</div>`:V.sw.s==='in'?`<div class="pgp">${ben.map(id=>`<button class="sb h" data-a="swi" data-id="${id}">${esc(pname(id))}</button>`).join('')||'<span class="mut">Keine Ersatzspieler</span>'}<button class="sb" data-a="swi" data-id="">Ohne Ersatz</button></div>`:`<div class="chips" style="margin-bottom:10px">${[['down','Restzeit (Hallenuhr)'],['up','Spielminute']].map(([k,t])=>`<button class="chip ${tmode(g)===k?'on':''}" data-a="tmode" data-m="${k}">${t}</button>`).join('')}</div><p class="mut">${V.sw.o?'Raus: <b>'+esc(pname(V.sw.o))+'</b>':''}${V.sw.o&&V.sw.n?' · ':''}${V.sw.n?'Rein: <b>'+esc(pname(V.sw.n))+'</b>':''}<br>${tmode(g)==='down'?'Restzeit im Viertel, wie auf der Hallenuhr:':'Spielminute des Wechsels (aufwärts):'}</p>${tmode(g)==='down'?`<label>Viertel</label><select id="swq">${[1,2,3,4].map(q=>`<option ${g.q==q?'selected':''}>${q}</option>`).join('')}</select>`:''}<div class="row" style="margin-top:8px"><input id="swm" inputmode="numeric" placeholder="Min" style="width:100px;font-size:30px;text-align:center"><b style="font-size:30px">:</b><input id="sws" inputmode="numeric" placeholder="Sek" style="width:100px;font-size:30px;text-align:center"></div><br><button class="btn p" data-a="swok" style="width:100%;min-height:54px">Wechsel speichern</button>`}<br><br><button class="btn" data-a="swx" style="width:100%">Abbrechen</button></div></div>`:'';
  const lvp=V.lv?`<div class="ov"><div class="card"><b>Eltern-Livelink</b>${!lvUrl()?`<p class="mut">Einmalig: Adresse deiner Firebase-Datenbank eintragen.</p><input id="lurl" placeholder="https://…firebasedatabase.app" style="width:100%"><br><br><button class="btn p" data-a="livesave">Speichern</button>`:g.live?`<p>Link aktiv. Zuschauer sehen Spielstand, Statistiken und Spielverlauf, sonst nichts, und können nichts ändern.</p><input readonly value="${esc(lvLink(g))}" style="width:100%" onclick="this.select()"><div class="row" style="margin-top:10px"><button class="btn p" data-a="livecopy">Link teilen / kopieren</button><button class="btn" data-a="livenames">Anzeige: ${g.live.names==='num'?'nur Nummer':'Vorname + Nummer'}</button></div><p class="mut"><small>${LV.ok===false?'Senden fehlgeschlagen (offline?). Beim nächsten Eintrag wird es erneut versucht.':LV.ok?'Zuletzt erfolgreich gesendet.':'Wird beim nächsten Eintrag gesendet.'}</small></p><button class="btn d" data-a="liveoff">Link deaktivieren</button>`:`<p>Erzeugt einen Link zum Mitverfolgen dieses Spiels. Gezeigt werden Rückennummer und Vorname, keine Fotos. Du kannst ihn jederzeit deaktivieren.</p><button class="btn p" data-a="liveon">Link erstellen</button> <button class="btn" data-a="livecfg">Server ändern</button>`}<br><br><button class="btn" data-a="livex" style="width:100%">Schließen</button></div></div>`:'';
  const pk=V.pick?`<div class="ov"><div class="card"><b>${V.pick.re!=null?'Richtigen Spieler wählen':LBL[V.pick.t]+' '+(SUB[V.pick.t]||'')+' – wer?'}</b><div class="pgp">${[...oc,...ben].map(id=>`<button class="sb ${oc.includes(id)?'h':''}" data-a="assign" data-id="${id}">${esc(pname(id))}</button>`).join('')}<button class="sb" data-a="assign" data-id="other">Anderer Spieler</button></div><button class="btn" data-a="cancelpick" style="width:100%">Abbrechen</button></div></div>`:'';
- return `${scoreBar(g)}${tabs}${body}<div class="row" style="margin-top:14px">${g.status!=='final'?'<button class="btn p" data-a="finish">Spiel abschließen</button>':'<span class="badge W">Abgeschlossen</span>'}<button class="btn" data-a="exg" data-id="${g.id}">CSV</button><button class="btn" data-a="liveopen">Eltern-Link${g.live?' ●':''}</button><button class="btn" data-a="exev" data-id="${g.id}">Aktionen (JSON)</button><button class="btn" data-a="go" data-v="home">Zurück</button></div>${pk}${sw}${lvp}${vc}${tab==='b'?fab+vsheet:''}${dict}`}
+ return `${scoreBar(g)}${tabs}${body}<div class="row" style="margin-top:14px">${g.status!=='final'?'<button class="btn p" data-a="finish">Spiel abschließen</button>':'<span class="badge W">Abgeschlossen</span>'}<button class="btn" data-a="exg" data-id="${g.id}">CSV</button><button class="btn" data-a="liveopen">Eltern-Link${g.live?' ●':''}</button><button class="btn" data-a="exev" data-id="${g.id}">Aktionen (JSON)</button><button class="btn" data-a="go" data-v="home">Zurück</button></div>${pk}${sw}${lvp}${vc}${tab==='b'?fab+vsheet+(VS.toast&&Date.now()-VS.toast.ts<4000?`<div class="vtoast ${VS.toast.k}">${esc(VS.toast.t)}</div>`:''):''}${dict}`}
 function box(g){const rows=gids(g).map(id=>[pname(id),stat(g,id)]),tot=T.reduce((o,k)=>(o[k]=rows.reduce((a,r)=>a+r[1][k],0),o),{});fin(tot,rows.reduce((a,r)=>a+r[1].sec,0));
  const l=(n,s)=>`<tr><td>${esc(n)}</td><td>${fmt(s.sec)}</td><td>${s.pts}</td><td>${s.fgM}/${s.fgA}</td><td>${s.p3}/${s.p3A}</td><td>${s.ft1}/${s.ftA}</td><td>${s.rb}</td><td>${s.ast}</td><td>${s.stl}</td><td>${s.blk}</td><td>${s.tov}</td><td>${s.pf}</td></tr>`;
  return `<div class="tw"><table><thead><tr>${['Spieler','MIN','PTS','FG','3P','FT','REB','AST','STL','BLK','TO','PF'].map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>l(...r)).join('')}</tbody><tfoot>${l('Team',tot)}</tfoot></table></div>
@@ -336,15 +375,7 @@ const act={
  themenologo(){const t={...TH.own(TK)};delete t.logo;TH.set(TK,t);V.keep=1;render()},
  themenophoto(){const t={...TH.own(TK)};delete t.photo;TH.set(TK,t);V.keep=1;render()},
  themedel(){TH.del(TK);V.keep=1;render()},
-  mic(){if(VS.on){try{VS.r.stop()}catch{}return}const R=window.SpeechRecognition||window.webkitSpeechRecognition,sa=navigator.standalone===true||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches);
-  if(!R||sa){V.dict=1;V.keep=1;render();const e=$('#dtx');if(e&&e.focus)e.focus();return}
-  const r=new R(),L=vlang();VS.r=r;r.lang=L==='en'?'en-US':L==='de'?'de-DE':(navigator.language||'de-DE');r.interimResults=true;r.maxAlternatives=1;
-  r.onstart=()=>{VS.on=true;VS.text='';VS.final=null;VS.err=null;V.keep=1;render()};
-  r.onresult=e=>{const x=e.results[e.results.length-1];VS.text=x[0].transcript;const el=$('#vtxt');if(el)el.textContent=VS.text;if(x.isFinal){VS.final=x[0].transcript;VS.conf=x[0].confidence}};
-  r.onerror=e=>{VS.err=e.error};
-  r.onend=()=>{VS.on=false;const tx=VS.final||VS.text,er=VS.err;if(er==='not-allowed'||er==='service-not-allowed')V.vc={err:'Mikrofon oder Spracherkennung ist nicht erlaubt. Erlaube den Zugriff in den iPad-Einstellungen (Safari bzw. Diktierfunktion) und für diese Seite.'};
-   else if(er&&er!=='no-speech'&&er!=='aborted')V.vc={err:'Spracherkennung fehlgeschlagen ('+er+'). Sie braucht meist eine Internetverbindung.'};else if(!tx)V.vc={err:'Nichts gehört. Bitte noch einmal sprechen.'};else handleVoice(tx,VS.final?VS.conf:0);V.keep=1;render()};
-  try{r.start()}catch{}},
+
  vlang(d){try{localStorage.setItem('hoops.vlang',d.l)}catch{}V.keep=1;render()},
  vcx(){V.vc=null;V.keep=1;render()},
  vcpid(d){const c=V.vc;if(c.type){addVoice(d.id,c.type);V.vc=null}else V.vc={need:'type',pid:d.id};V.keep=1;render()},
@@ -383,6 +414,9 @@ const act={
   else{const v=prompt('Spielende in Minute (z. B. 40). Spieler auf dem Feld werden dort ausgewechselt:',String((g.qlen||600)*4/60));if(v===null)return;t=parseMin(v);if(t==null)return alert('Bitte die Minute als Zahl eingeben, z. B. 40 oder 40:30.')}
   const add=on.map(id=>({id:uid(),pid:id,k:'out',t}));g.mt.push(...add);const err=on.map(id=>chk(g,id)).find(Boolean);if(err){g.mt.splice(g.mt.length-add.length,add.length);return alert(err)}resync(g)}
   g.status='final';await saveG(g);go('home')},
+ mic(){if(VS.state==='process')return;if(VS.on){vrStop();return}const R=window.SpeechRecognition||window.webkitSpeechRecognition,sa=navigator.standalone===true||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches);
+  if(!R||sa){V.dict=1;V.keep=1;render();const e=$('#dtx');if(e&&e.focus)e.focus();return}vrStart()},
+ micx(){const s=VR.cur;if(s){s.cancel=true;vrDone(s)}},
  pfm(d){PF.m=d.m;V.keep=1;render()},
  pickp(d){V.pick={t:d.t};V.keep=1;render()},reas(d){V.pick={re:+d.i};V.keep=1;render()},cancelpick(){V.pick=null;V.keep=1;render()},
  async assign(d){const g=cur(),p=V.pick;if(!p)return;if(p.re!=null)g.events[p.re].pid=d.id;else g.events.push({id:uid(),pid:d.id,type:p.t,q:g.q,t:0,src:'manual'});V.pick=null;await saveG(g);V.keep=1;render()},
