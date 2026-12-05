@@ -88,3 +88,4 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
 @media(max-width:520px){.phead{flex-direction:column;text-align:center}.pkpi b{font-size:17px}.leads{gap:6px}}
 .vtoast{position:fixed;left:12px;right:96px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:9;padding:12px 14px;border-radius:14px;font-weight:700;background:rgba(20,20,26,.96);border:1px solid var(--l)}
 .vtoast.ok{border-color:var(--g);color:var(--g)}.vtoast.warn{border-color:var(--o);color:var(--o)}.vtoast.err{border-color:var(--r);color:var(--r)}
+.diag{white-space:pre-wrap;font-size:11px;color:var(--m);background:#0f0f12;border:1px solid var(--l);border-radius:10px;padding:8px;margin:8px 0;max-height:150px;overflow:auto}

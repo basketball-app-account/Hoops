@@ -190,28 +190,35 @@ function handleVoice(tx,c){const g=cur(),r=parseCmd(tx,g);
  if(r.type){const amb=r.cand&&r.cand.length;V.vc={need:'pid',type:r.type,cand:r.cand,note:r.unknown?'„'+r.unknown+'“ gibt es in diesem Spiel nicht. Bitte Spieler wählen.':amb?'Mehrere Spieler passen. Bitte wählen.':''};return toast(amb?'Spieler nicht eindeutig':r.unknown?'Spieler nicht gefunden':'Spieler fehlt','warn')}
  V.vc={need:'type',pid:r.pid,cand:r.cand};toast('Aktion fehlt','warn')}
 /* Jede Aufnahme ist eine eigene Sitzung s. Alte Instanzen werden abgebrochen und ihre Handler entfernt, damit verspätete Ereignisse neue Sitzungen nicht stören. */
-const VR={rec:null,cur:null,t:{start:4500,max:15000,gap:150}};
-function vrKill(){const o=VR.rec;VR.rec=null;if(o){o.onstart=o.onresult=o.onerror=o.onend=null;try{o.abort()}catch{}}}
+const VR={rec:null,cur:null,log:[],t:{start:1500,max:15000,retry:300}};
+function vlog(m){VR.log.push(new Date().toLocaleTimeString()+' '+m);if(VR.log.length>40)VR.log.shift()}
+function vrKill(){const o=VR.rec;VR.rec=null;if(o){o.onstart=o.onaudiostart=o.onspeechstart=o.onresult=o.onerror=o.onend=null;try{o.abort()}catch{}vlog('Instanz freigegeben')}}
 function vrDone(s){if(!s||s.done)return;s.done=true;clearTimeout(s.wd);clearTimeout(s.mx);if(VR.cur===s)VR.cur=null;vrKill();VS.on=false;VS.state='process';
- const tx=(s.final||s.text||'').trim(),er=s.err;
+ const tx=(s.final||s.text||'').trim(),er=s.err;vlog('Sitzung beendet'+(er?' ('+er+')':'')+(s.cancel?' (abgebrochen)':''));
  if(s.cancel){}
  else if(er==='not-allowed'||er==='service-not-allowed')V.vc={err:'Mikrofon oder Spracherkennung ist nicht erlaubt. Erlaube den Zugriff in den iPad-Einstellungen (Safari bzw. Diktierfunktion) und für diese Seite.'};
- else if(er==='start-timeout'||er==='start-failed')V.vc={err:'Die Spracherkennung startet nicht. In der Home-Bildschirm-App funktioniert sie auf dem iPad meist nicht.'};
+ else if(er==='start-timeout'||er==='start-failed')V.vc={err:'Die Spracherkennung startet nicht. Sie lässt sich auf dem iPad manchmal erst nach einem Moment oder einem Neuladen der Seite wieder starten.'};
  else if(er&&er!=='no-speech'&&er!=='aborted')V.vc={err:'Spracherkennung fehlgeschlagen ('+er+'). Sie braucht meist eine Internetverbindung.'};
  else if(!tx){V.vc={err:'Nichts gehört. Bitte noch einmal sprechen.'};toast('Nichts gehört','err')}
  else{try{handleVoice(tx,s.final?s.conf:0)}catch(e){V.vc={err:'Der Befehl konnte nicht verarbeitet werden.'}}}
+ if(V.vc&&V.vc.err&&!s.cancel)V.vc.diag=VR.log.slice(-8);
  VS.state='ready';V.keep=1;if(V.id&&cur())render()}
-function vrStart(){const R=window.SpeechRecognition||window.webkitSpeechRecognition;vrKill();const old=VR.cur;if(old){old.cancel=true;vrDone(old)}
- const s={final:null,text:'',conf:0,err:null,started:false,done:false};VR.cur=s;VS.on=true;VS.state='start';VS.text='';V.keep=1;render();
- s.wd=setTimeout(()=>{if(!s.started){s.err='start-timeout';vrDone(s)}},VR.t.start);s.mx=setTimeout(()=>{if(!s.done)try{VR.rec.stop()}catch{vrDone(s)}},VR.t.max);
- setTimeout(()=>{if(VR.cur!==s||s.done)return;let r;try{r=new R()}catch{s.err='start-failed';return vrDone(s)}
-  VR.rec=r;const L=vlang();r.lang=L==='en'?'en-US':L==='de'?'de-DE':(navigator.language||'de-DE');r.interimResults=true;r.continuous=false;r.maxAlternatives=1;
-  r.onstart=()=>{if(VR.cur!==s)return;s.started=true;VS.state='listen';V.keep=1;render()};
-  r.onresult=e=>{if(VR.cur!==s)return;const x=e.results[e.results.length-1];s.text=x[0].transcript;VS.text=s.text;const el=$('#vtxt');if(el)el.textContent=s.text;if(x.isFinal){s.final=x[0].transcript;s.conf=x[0].confidence}};
-  r.onerror=e=>{if(VR.cur!==s)return;s.err=e.error;if(e.error!=='no-speech'&&e.error!=='aborted')vrDone(s)};
-  r.onend=()=>{if(VR.cur===s)vrDone(s)};
-  try{r.start()}catch{s.err='start-failed';vrDone(s)}},VR.t.gap)}
-function vrStop(){const s=VR.cur;if(!s)return;try{VR.rec.stop()}catch{vrDone(s)}}
+/* Jede Aufnahme ist eine eigene Sitzung mit frischer Erkennungs-Instanz. Ein erstes Endergebnis beendet die Sitzung sofort (ohne auf onend zu warten) und gibt die Instanz frei. */
+function vrBegin(s){vrKill();const R=window.SpeechRecognition||window.webkitSpeechRecognition;let r;try{r=new R()}catch{vlog('new Fehler');s.err='start-failed';return vrDone(s)}
+ VR.rec=r;const L=vlang(),ok=()=>VR.cur===s&&!s.done,retry=()=>{s.retried=true;vrKill();setTimeout(()=>{if(ok())vrBegin(s)},VR.t.retry)};
+ r.lang=L==='en'?'en-US':L==='de'?'de-DE':(navigator.language||'de-DE');r.interimResults=true;r.continuous=false;r.maxAlternatives=1;
+ r.onstart=()=>{if(!ok())return;vlog('onstart');s.started=true;VS.state='listen';V.keep=1;render()};
+ r.onaudiostart=()=>{if(!ok())return;vlog('audiostart');s.started=true};
+ r.onspeechstart=()=>vlog('speechstart');
+ r.onresult=e=>{if(!ok())return;const x=e.results[e.results.length-1];s.text=x[0].transcript;s.started=true;VS.text=s.text;const el=$('#vtxt');if(el)el.textContent=s.text;vlog('Ergebnis „'+s.text+'“'+(x.isFinal?' (final)':''));if(x.isFinal){s.final=s.text;s.conf=x[0].confidence;vrDone(s)}};
+ r.onerror=e=>{vlog('error '+e.error);if(!ok())return;s.err=e.error;if(e.error!=='no-speech'&&e.error!=='aborted')vrDone(s)};
+ r.onend=()=>{vlog('onend');if(ok())vrDone(s)};
+ clearTimeout(s.wd);s.wd=setTimeout(()=>{if(s.done||s.started)return;vlog('kein Start nach '+VR.t.start+' ms');if(!s.retried)retry();else{s.err='start-timeout';vrDone(s)}},VR.t.start);
+ vlog('start() Sprache '+r.lang);try{r.start()}catch(e){vlog('start() Fehler '+(e&&e.name));clearTimeout(s.wd);if(!s.retried)retry();else{s.err='start-failed';vrDone(s)}}}
+function vrStart(){const old=VR.cur;if(old){old.cancel=true;vrDone(old)}
+ const s={final:null,text:'',conf:0,err:null,started:false,done:false,retried:false};VR.cur=s;VS.on=true;VS.state='start';VS.text='';V.keep=1;render();
+ s.mx=setTimeout(()=>{if(!s.done)vrStop()},VR.t.max);vrBegin(s)}
+function vrStop(){const s=VR.cur;if(!s)return;try{VR.rec.stop()}catch{return vrDone(s)}setTimeout(()=>{if(!s.done){vlog('stop ohne onend, beende');vrDone(s)}},1200)}
 /* ---------- Teamdesign pro Mannschaft (Farbe, Logo, Foto) ---------- */
 let TK='';const tkey=k=>(k||'').trim().toLowerCase();
 const TH={all(){try{const a=JSON.parse(localStorage.getItem('hoops.themes')||'null');if(a)return a;const o=JSON.parse(localStorage.getItem('hoops.theme')||'null');return o?{'':o}:{}}catch{return{}}},
@@ -246,7 +253,7 @@ function vGame(){const g=cur();title(g.team+' – '+g.opp);const tab=V.tab||'b',
  const row=id=>{const on=oc.includes(id);return `<div class="gi"><div class="main"><b>${esc(pname(id))}</b> <small>${fmt(secOf(g,id))}</small><br><small>${stat(g,id).nsub}× eingewechselt</small></div><button class="btn s ${on?'d':'p'}" data-a="court" data-id="${id}">${on?'Auswechseln':'Einwechseln'}</button></div>`};
  const subBtn=`<div class="row" style="margin-bottom:10px"><button class="btn p sp" data-a="sub" style="min-height:58px">${ic('swap')} Auswechseln</button></div>`;
  const aT=['ft1','p2','p3','ft0','p20','p30','reb','oreb','dreb','ast','stl','blk','tov','pf'],pN=id=>{const p=S.players.find(x=>x.id===id);return(p?'#'+p.num+' ':'')+pname(id)};
- const vc=V.vc?`<div class="ov"><div class="card">${V.vc.err?`<b>Hinweis</b><p class="mut">${esc(V.vc.err)}</p><button class="btn p" data-a="dictopen" style="width:100%;margin-bottom:10px">Stattdessen diktieren</button>`:V.vc.undo?`<b>Letzte Aktion rückgängig machen?</b><br><br><button class="btn p" data-a="vcok" style="width:100%;min-height:58px">Rückgängig</button><br><br>`:V.vc.need==='pid'?`<b>Welcher Spieler? (${LBL[V.vc.type]} ${SUB[V.vc.type]||''})</b>${V.vc.note?`<p class="mut">${esc(V.vc.note)}</p>`:''}<div class="pgp">${((V.vc.cand&&V.vc.cand.length)?V.vc.cand:g.roster).map(id=>`<button class="sb" data-a="vcpid" data-id="${id}">${esc(pN(id))}</button>`).join('')}<button class="sb" data-a="vcpid" data-id="other">Anderer Spieler</button></div>`:V.vc.need==='type'?`<b>Welche Aktion für ${esc(pN(V.vc.pid))}?</b><div class="pgp">${aT.map(k=>`<button class="sb ${/1|2|3/.test(k)&&!/0/.test(k)?'h':/0/.test(k)?'x':''}" data-a="vctype" data-t="${k}">${LBL[k]}<em>${SUB[k]||''}</em></button>`).join('')}</div>`:`<b>Eintragen? (Erkennung unsicher)</b><p style="font-size:24px">${esc(pN(V.vc.pid))} – ${LBL[V.vc.type]} ${SUB[V.vc.type]||''}</p><button class="btn p" data-a="vcok" style="width:100%;min-height:58px">Bestätigen</button><br><br>`}<button class="btn" data-a="vcx" style="width:100%">${V.vc.err?'Schließen':'Abbrechen'}</button></div></div>`:'';
+ const vc=V.vc?`<div class="ov"><div class="card">${V.vc.err?`<b>Hinweis</b><p class="mut">${esc(V.vc.err)}</p>${V.vc.diag?`<pre class="diag">${esc(V.vc.diag.join('\n'))}</pre>`:''}<button class="btn p" data-a="dictopen" style="width:100%;margin-bottom:10px">Stattdessen diktieren</button>`:V.vc.undo?`<b>Letzte Aktion rückgängig machen?</b><br><br><button class="btn p" data-a="vcok" style="width:100%;min-height:58px">Rückgängig</button><br><br>`:V.vc.need==='pid'?`<b>Welcher Spieler? (${LBL[V.vc.type]} ${SUB[V.vc.type]||''})</b>${V.vc.note?`<p class="mut">${esc(V.vc.note)}</p>`:''}<div class="pgp">${((V.vc.cand&&V.vc.cand.length)?V.vc.cand:g.roster).map(id=>`<button class="sb" data-a="vcpid" data-id="${id}">${esc(pN(id))}</button>`).join('')}<button class="sb" data-a="vcpid" data-id="other">Anderer Spieler</button></div>`:V.vc.need==='type'?`<b>Welche Aktion für ${esc(pN(V.vc.pid))}?</b><div class="pgp">${aT.map(k=>`<button class="sb ${/1|2|3/.test(k)&&!/0/.test(k)?'h':/0/.test(k)?'x':''}" data-a="vctype" data-t="${k}">${LBL[k]}<em>${SUB[k]||''}</em></button>`).join('')}</div>`:`<b>Eintragen? (Erkennung unsicher)</b><p style="font-size:24px">${esc(pN(V.vc.pid))} – ${LBL[V.vc.type]} ${SUB[V.vc.type]||''}</p><button class="btn p" data-a="vcok" style="width:100%;min-height:58px">Bestätigen</button><br><br>`}<button class="btn" data-a="vcx" style="width:100%">${V.vc.err?'Schließen':'Abbrechen'}</button></div></div>`:'';
  const lv=[...g.events].reverse().find(e=>e.src==='voice'),vsheet=VS.on?`<div class="vsheet"><div class="wave">${[0,1,2,3,4,5,6,7,8].map(i=>`<i style="animation-delay:${i*.09}s"></i>`).join('')}</div><div id="vtxt" class="vtxt">${esc(VS.text)||(VS.state==='start'?'Mikrofon startet …':VS.state==='process'?'Wird verarbeitet …':'Ich höre zu …')}</div><div class="row"><button class="btn p sp" data-a="mic">Fertig</button><button class="btn" data-a="micx">Abbrechen</button></div></div>`:'',
  fab=`<button class="fab ${VS.on?'rec':''}" data-a="mic" aria-label="Spracheingabe">${ic('mic')}</button>`;
  const vbar=`${lv?`<div class="card vlast"><small>Zuletzt per Sprache</small><div class="row"><b class="sp">${esc(pN(lv.pid))} · ${LBL[lv.type]} ${SUB[lv.type]||''}</b><button class="btn s" data-a="undov" data-id="${lv.id}">↶ Rückgängig</button></div></div>`:''}<div class="chips" style="margin-bottom:12px"><small style="align-self:center">Sprachbefehle:</small>${[['auto','Auto'],['de','Deutsch'],['en','English']].map(([k,t])=>`<button class="chip ${vlang()===k?'on':''}" data-a="vlang" data-l="${k}">${t}</button>`).join('')}</div>`;
@@ -314,7 +321,7 @@ function vProfile(){const p=S.players.find(x=>x.id===V.pid);title(p.name);const 
  <p class="mut"><small>Bewertung: Leistungsindex = PTS + REB + AST + STL + BLK − TO − ½ PF, verglichen mit dem eigenen Durchschnitt des Spielers (ab 3 Spielen). Sie ergänzt die Zahlen und ersetzt sie nicht.</small></p>`}
 function vCmp(){title('Vergleich');const gs=fgames(),rs=CMP.map(id=>S.players.find(p=>p.id===id)).filter(Boolean).map(p=>row(p,gs));
  return `<button class="btn" data-a="go" data-v="season">‹ Saison</button><br><br><div class="tw"><table><thead><tr><th></th>${rs.map(r=>`<th>${esc(r.p.name)}</th>`).join('')}</tr></thead><tbody>${COLS.map(([l,k])=>{const v=rs.map(r=>r[k]).filter(x=>x!=null),b=v.length?(LOW.includes(k)?Math.min(...v):Math.max(...v)):null;return `<tr><td>${l}</td>${rs.map(r=>`<td class="${r[k]!=null&&r[k]===b&&rs.length>1?'best':''}">${cell(k,r[k])}</td>`).join('')}</tr>`}).join('')}</tbody></table></div>`}
-function vBackup(){title('Datensicherung');return `<div class="card"><p>Alle Daten liegen lokal auf diesem Gerät (IndexedDB) und werden nach jeder Aktion automatisch gespeichert.</p><div class="row"><button class="btn p" data-a="exall">Alles als JSON exportieren</button><button class="btn" data-a="imp">JSON importieren</button><button class="btn" data-a="exs">Saison als CSV</button></div><p class="mut">Import fügt Spieler und Spiele per ID hinzu bzw. ersetzt gleiche IDs – nichts wird doppelt gezählt.</p></div>`}
+function vBackup(){title('Datensicherung');return `<div class="card"><b>Mikrofon-Diagnose</b><pre class="diag">${esc(VR.log.join('\n'))||'Noch keine Aufnahme.'}</pre></div><div class="card"><p>Alle Daten liegen lokal auf diesem Gerät (IndexedDB) und werden nach jeder Aktion automatisch gespeichert.</p><div class="row"><button class="btn p" data-a="exall">Alles als JSON exportieren</button><button class="btn" data-a="imp">JSON importieren</button><button class="btn" data-a="exs">Saison als CSV</button></div><p class="mut">Import fügt Spieler und Spiele per ID hinzu bzw. ersetzt gleiche IDs – nichts wird doppelt gezählt.</p></div>`}
 /* ---------- Export ---------- */
 function dl(name,txt,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type}));a.download=name;document.body.append(a);a.click();setTimeout(()=>{a.remove();URL.revokeObjectURL(a.href)},500)}
 const csv=rows=>'\ufeff'+rows.map(r=>r.map(c=>'"'+String(c??'').replace(/"/g,'""')+'"').join(';')).join('\n');
